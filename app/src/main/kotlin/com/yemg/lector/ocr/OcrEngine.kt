@@ -1,43 +1,155 @@
 package com.yemg.lector.ocr
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import com.googlecode.tesseract.android.TessBaseAPI
 import java.io.File
+import java.io.FileOutputStream
+import java.util.Locale
+import kotlin.math.ceil
 
-/** Tesseract 100% offline. Los modelos spa/eng viajan en assets/tessdata. */
+/**
+ * Motor OCR offline optimizado.
+ * Reutiliza una instancia de Tesseract por lote y limita la memoria
+ * utilizada al decodificar imágenes excesivamente grandes.
+ */
 class OcrEngine(private val context: Context) {
-    private val dataDir get() = File(context.filesDir, "ocr")   // contiene tessdata/
 
-    fun modelsAvailable(): Boolean {
-        val have = context.assets.list("tessdata")?.toSet() ?: emptySet()
-        return listOf("spa", "eng").all { "$it.traineddata" in have }
-    }
+    private val dataDir = File(context.filesDir, "ocr")
+    private val tessDir = File(dataDir, "tessdata")
 
-    private fun prepare(codes: List<String>) {
-        val td = File(dataDir, "tessdata").apply { mkdirs() }
-        for (c in codes) {
-            val out = File(td, "$c.traineddata")
-            if (!out.exists() || out.length() == 0L)
-                context.assets.open("tessdata/$c.traineddata").use { i -> out.outputStream().use { i.copyTo(it) } }
+    private val supportedLanguages = setOf("spa", "eng")
+
+    fun modelsAvailable(): Boolean = modelsAvailable(listOf("spa", "eng"))
+
+    fun modelsAvailable(codes: List<String>): Boolean {
+        val assets = context.assets.list("tessdata")?.toSet() ?: emptySet()
+        return codes.all { code ->
+            code in supportedLanguages && "$code.traineddata" in assets
         }
     }
 
-    /** lang: "spa", "eng" o "spa+eng". Devuelve el texto de cada página. */
-    fun recognize(files: List<File>, lang: String, onPage: (Int) -> Unit): List<String> {
-        require(modelsAvailable()) { "La APK no incluye los modelos OCR (spa/eng)" }
-        prepare(lang.split("+"))
-        val api = TessBaseAPI()
-        try {
-            check(api.init(dataDir.absolutePath, lang)) { "No se pudo iniciar Tesseract" }
-            return files.mapIndexed { i, f ->
-                onPage(i)
-                val bmp = BitmapFactory.decodeFile(f.path) ?: return@mapIndexed ""
-                api.setImage(bmp)
-                val t = api.getUTF8Text() ?: ""
-                bmp.recycle()
-                t
+    private fun prepare(codes: List<String>) {
+        tessDir.mkdirs()
+
+        for (code in codes) {
+            require(code in supportedLanguages) {
+                "Idioma OCR no compatible: $code"
             }
-        } finally { api.recycle() }
+
+            val destination = File(tessDir, "$code.traineddata")
+
+            if (destination.exists() && destination.length() > 1024L) {
+                continue
+            }
+
+            val temporary = File(tessDir, "$code.traineddata.tmp")
+            temporary.delete()
+
+            try {
+                context.assets.open("tessdata/$code.traineddata").use { input ->
+                    FileOutputStream(temporary).use { output ->
+                        input.copyTo(output, 64 * 1024)
+                        output.fd.sync()
+                    }
+                }
+
+                check(temporary.length() > 1024L) {
+                    "Modelo OCR incompleto: $code"
+                }
+
+                if (destination.exists()) destination.delete()
+
+                check(temporary.renameTo(destination)) {
+                    "No se pudo instalar el modelo OCR: $code"
+                }
+            } finally {
+                temporary.delete()
+            }
+        }
+    }
+
+    private fun decodeOptimized(file: File): Bitmap? {
+        val bounds = BitmapFactory.Options().apply {
+            inJustDecodeBounds = true
+        }
+
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            return null
+        }
+
+        val largestSide = maxOf(bounds.outWidth, bounds.outHeight)
+        val sample = if (largestSide > 3000) {
+            ceil(largestSide / 3000.0).toInt().coerceAtLeast(1)
+                .let { value ->
+                    var power = 1
+                    while (power * 2 <= value) power *= 2
+                    power
+                }
+        } else {
+            1
+        }
+
+        return BitmapFactory.decodeFile(
+            file.absolutePath,
+            BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+        )
+    }
+
+    fun recognize(
+        files: List<File>,
+        lang: String,
+        onPage: (Int) -> Unit
+    ): List<String> {
+        require(files.isNotEmpty()) { "No hay páginas para reconocer" }
+
+        val codes = lang.lowercase(Locale.ROOT)
+            .split("+")
+            .filter { it.isNotBlank() }
+            .distinct()
+
+        require(codes.isNotEmpty() && codes.all { it in supportedLanguages }) {
+            "Idioma OCR no válido: $lang"
+        }
+
+        require(modelsAvailable(codes)) {
+            "Faltan los modelos OCR necesarios: ${codes.joinToString("+")}"
+        }
+
+        prepare(codes)
+
+        val api = TessBaseAPI()
+
+        try {
+            check(api.init(tessDir.parentFile!!.absolutePath, codes.joinToString("+"))) {
+                "No se pudo iniciar Tesseract"
+            }
+
+            return files.mapIndexed { index, file ->
+                onPage(index)
+
+                if (!file.exists() || !file.isFile) {
+                    return@mapIndexed ""
+                }
+
+                val bitmap = decodeOptimized(file)
+                    ?: return@mapIndexed ""
+
+                try {
+                    api.setImage(bitmap)
+                    api.getUTF8Text()?.trim().orEmpty()
+                } finally {
+                    bitmap.recycle()
+                }
+            }
+        } finally {
+            api.recycle()
+        }
     }
 }
