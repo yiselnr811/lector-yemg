@@ -13,102 +13,300 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 enum class PageFilter(val label: String) {
-    ORIGINAL("Original"), ENHANCED("Mejorado (gris)"), BW("Blanco y negro")
+    ORIGINAL("Original"),
+    ENHANCED("Mejorado (gris)"),
+    BW("Blanco y negro")
 }
 
 object DocumentProcessor {
+
+    @Volatile
     private var ready = false
-    @Synchronized fun ensureInit(): Boolean { if (!ready) ready = OpenCVLoader.initLocal(); return ready }
+
+    @Synchronized
+    fun ensureInit(): Boolean {
+        if (!ready) ready = OpenCVLoader.initLocal()
+        return ready
+    }
 
     fun limit(src: Bitmap, maxSide: Int): Bitmap {
-        val m = max(src.width, src.height)
-        if (m <= maxSide) return src
-        val k = maxSide.toFloat() / m
-        return Bitmap.createScaledBitmap(src, (src.width * k).roundToInt(), (src.height * k).roundToInt(), true)
+        val largest = max(src.width, src.height)
+        if (largest <= maxSide) return src
+
+        val scale = maxSide.toFloat() / largest
+        return Bitmap.createScaledBitmap(
+            src,
+            (src.width * scale).roundToInt().coerceAtLeast(1),
+            (src.height * scale).roundToInt().coerceAtLeast(1),
+            true
+        )
     }
 
-    fun rotate(src: Bitmap, deg: Int): Bitmap {
-        if (deg % 360 == 0) return src
-        val m = Matrix().apply { postRotate(deg.toFloat()) }
-        return Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
+    fun rotate(src: Bitmap, degrees: Int): Bitmap {
+        val normalized = ((degrees % 360) + 360) % 360
+        if (normalized == 0) return src
+
+        val matrix = Matrix().apply {
+            postRotate(normalized.toFloat())
+        }
+
+        return Bitmap.createBitmap(
+            src, 0, 0, src.width, src.height, matrix, true
+        )
     }
 
-    /** Ordena como: arriba-izq, arriba-der, abajo-der, abajo-izq. */
-    fun order(p: List<PointF>): List<PointF> = listOf(
-        p.minBy { it.x + it.y }, p.minBy { it.y - it.x }, p.maxBy { it.x + it.y }, p.maxBy { it.y - it.x }
-    )
+    fun order(points: List<PointF>): List<PointF> {
+        require(points.size == 4) { "Se necesitan cuatro esquinas" }
 
-    private fun fallback(w: Int, h: Int): List<PointF> {
-        val mx = w * 0.05f; val my = h * 0.05f
-        return listOf(PointF(mx, my), PointF(w - mx, my), PointF(w - mx, h - my), PointF(mx, h - my))
+        return listOf(
+            points.minBy { it.x + it.y },
+            points.minBy { it.y - it.x },
+            points.maxBy { it.x + it.y },
+            points.maxBy { it.y - it.x }
+        )
     }
 
-    /** Detecta el contorno de 4 lados más grande; si no hay, devuelve un recuadro ajustable. */
+    private fun fallback(width: Int, height: Int): List<PointF> {
+        val marginX = width * 0.05f
+        val marginY = height * 0.05f
+
+        return listOf(
+            PointF(marginX, marginY),
+            PointF(width - marginX, marginY),
+            PointF(width - marginX, height - marginY),
+            PointF(marginX, height - marginY)
+        )
+    }
+
     fun detectCorners(src: Bitmap): List<PointF> {
         if (!ensureInit()) return fallback(src.width, src.height)
-        val k = minOf(1.0, 800.0 / max(src.width, src.height))
-        val small = if (k < 1.0) Bitmap.createScaledBitmap(src, (src.width * k).roundToInt(), (src.height * k).roundToInt(), true) else src
-        val rgba = Mat(); Utils.bitmapToMat(small, rgba)
-        val gray = Mat(); Imgproc.cvtColor(rgba, gray, Imgproc.COLOR_RGBA2GRAY)
-        Imgproc.GaussianBlur(gray, gray, Size(5.0, 5.0), 0.0)
-        val edges = Mat(); Imgproc.Canny(gray, edges, 50.0, 150.0)
-        Imgproc.dilate(edges, edges, Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(3.0, 3.0)))
-        val contours = ArrayList<MatOfPoint>()
-        Imgproc.findContours(edges, contours, Mat(), Imgproc.RETR_LIST, Imgproc.CHAIN_APPROX_SIMPLE)
-        var best: Array<Point>? = null
-        var bestArea = small.width.toDouble() * small.height * 0.15
-        for (c in contours) {
-            val c2 = MatOfPoint2f(*c.toArray())
-            val approx = MatOfPoint2f()
-            Imgproc.approxPolyDP(c2, approx, 0.02 * Imgproc.arcLength(c2, true), true)
-            if (approx.total() == 4L) {
-                val pts = approx.toArray()
-                val area = abs(Imgproc.contourArea(approx))
-                if (area > bestArea && Imgproc.isContourConvex(MatOfPoint(*pts))) { bestArea = area; best = pts }
-            }
-            c2.release(); approx.release(); c.release()
+
+        val scale = minOf(
+            1.0,
+            800.0 / max(src.width, src.height)
+        )
+
+        val small = if (scale < 1.0) {
+            Bitmap.createScaledBitmap(
+                src,
+                (src.width * scale).roundToInt().coerceAtLeast(1),
+                (src.height * scale).roundToInt().coerceAtLeast(1),
+                true
+            )
+        } else {
+            src
         }
-        rgba.release(); gray.release(); edges.release()
-        val b = best ?: return fallback(src.width, src.height)
-        return order(b.map { PointF((it.x / k).toFloat(), (it.y / k).toFloat()) })
+
+        val rgba = Mat()
+        val gray = Mat()
+        val edges = Mat()
+        val hierarchy = Mat()
+        val kernel = Imgproc.getStructuringElement(
+            Imgproc.MORPH_RECT,
+            Size(3.0, 3.0)
+        )
+        val contours = ArrayList<MatOfPoint>()
+
+        try {
+            Utils.bitmapToMat(small, rgba)
+            Imgproc.cvtColor(rgba, gray, Imgproc.COLOR_RGBA2GRAY)
+            Imgproc.GaussianBlur(gray, gray, Size(5.0, 5.0), 0.0)
+            Imgproc.Canny(gray, edges, 50.0, 150.0)
+            Imgproc.dilate(edges, edges, kernel)
+
+            Imgproc.findContours(
+                edges,
+                contours,
+                hierarchy,
+                Imgproc.RETR_LIST,
+                Imgproc.CHAIN_APPROX_SIMPLE
+            )
+
+            var best: Array<Point>? = null
+            var bestArea = small.width.toDouble() * small.height * 0.15
+
+            for (contour in contours) {
+                val curve = MatOfPoint2f(*contour.toArray())
+                val approximation = MatOfPoint2f()
+
+                try {
+                    Imgproc.approxPolyDP(
+                        curve,
+                        approximation,
+                        0.02 * Imgproc.arcLength(curve, true),
+                        true
+                    )
+
+                    if (approximation.total() == 4L) {
+                        val points = approximation.toArray()
+                        val polygon = MatOfPoint(*points)
+
+                        try {
+                            val area = abs(Imgproc.contourArea(approximation))
+
+                            if (
+                                area > bestArea &&
+                                Imgproc.isContourConvex(polygon)
+                            ) {
+                                bestArea = area
+                                best = points
+                            }
+                        } finally {
+                            polygon.release()
+                        }
+                    }
+                } finally {
+                    curve.release()
+                    approximation.release()
+                }
+            }
+
+            val result = best ?: return fallback(src.width, src.height)
+
+            return order(
+                result.map {
+                    PointF(
+                        (it.x / scale).toFloat(),
+                        (it.y / scale).toFloat()
+                    )
+                }
+            )
+        } finally {
+            contours.forEach { it.release() }
+            rgba.release()
+            gray.release()
+            edges.release()
+            hierarchy.release()
+            kernel.release()
+
+            if (small !== src && !small.isRecycled) {
+                small.recycle()
+            }
+        }
     }
 
-    /** Corrección de perspectiva: recorta el cuadrilátero y lo endereza. */
     fun warp(src: Bitmap, corners: List<PointF>): Bitmap {
         if (!ensureInit()) return src
-        val o = order(corners)
-        fun d(a: PointF, b: PointF) = hypot((a.x - b.x).toDouble(), (a.y - b.y).toDouble())
-        var w = max(d(o[0], o[1]), d(o[3], o[2]))
-        var h = max(d(o[0], o[3]), d(o[1], o[2]))
-        val m = max(w, h)
-        if (m > 3000) { w *= 3000 / m; h *= 3000 / m }   // memoria limitada
-        val wi = max(2, w.roundToInt()); val hi = max(2, h.roundToInt())
-        val from = MatOfPoint2f(*o.map { Point(it.x.toDouble(), it.y.toDouble()) }.toTypedArray())
-        val to = MatOfPoint2f(Point(0.0, 0.0), Point(wi - 1.0, 0.0), Point(wi - 1.0, hi - 1.0), Point(0.0, hi - 1.0))
-        val tr = Imgproc.getPerspectiveTransform(from, to)
-        val input = Mat(); Utils.bitmapToMat(src, input)
-        val out = Mat()
-        Imgproc.warpPerspective(input, out, tr, Size(wi.toDouble(), hi.toDouble()), Imgproc.INTER_LINEAR)
-        val bmp = Bitmap.createBitmap(wi, hi, Bitmap.Config.ARGB_8888)
-        Utils.matToBitmap(out, bmp)
-        input.release(); out.release(); tr.release(); from.release(); to.release()
-        return bmp
+
+        val ordered = order(corners)
+
+        fun distance(a: PointF, b: PointF): Double =
+            hypot(
+                (a.x - b.x).toDouble(),
+                (a.y - b.y).toDouble()
+            )
+
+        var width = max(
+            distance(ordered[0], ordered[1]),
+            distance(ordered[3], ordered[2])
+        )
+
+        var height = max(
+            distance(ordered[0], ordered[3]),
+            distance(ordered[1], ordered[2])
+        )
+
+        val largest = max(width, height)
+
+        if (largest > 3000.0) {
+            val scale = 3000.0 / largest
+            width *= scale
+            height *= scale
+        }
+
+        val outputWidth = width.roundToInt().coerceIn(2, 3000)
+        val outputHeight = height.roundToInt().coerceIn(2, 3000)
+
+        val from = MatOfPoint2f(
+            *ordered.map {
+                Point(it.x.toDouble(), it.y.toDouble())
+            }.toTypedArray()
+        )
+
+        val to = MatOfPoint2f(
+            Point(0.0, 0.0),
+            Point(outputWidth - 1.0, 0.0),
+            Point(outputWidth - 1.0, outputHeight - 1.0),
+            Point(0.0, outputHeight - 1.0)
+        )
+
+        val transform = Mat()
+        val input = Mat()
+        val output = Mat()
+
+        try {
+            Imgproc.getPerspectiveTransform(from, to, transform)
+            Utils.bitmapToMat(src, input)
+
+            Imgproc.warpPerspective(
+                input,
+                output,
+                transform,
+                Size(outputWidth.toDouble(), outputHeight.toDouble()),
+                Imgproc.INTER_LINEAR
+            )
+
+            val bitmap = Bitmap.createBitmap(
+                outputWidth,
+                outputHeight,
+                Bitmap.Config.ARGB_8888
+            )
+
+            Utils.matToBitmap(output, bitmap)
+            return bitmap
+        } finally {
+            input.release()
+            output.release()
+            transform.release()
+            from.release()
+            to.release()
+        }
     }
 
-    fun enhance(src: Bitmap, f: PageFilter): Bitmap {
-        if (f == PageFilter.ORIGINAL || !ensureInit()) return src
-        val rgba = Mat(); Utils.bitmapToMat(src, rgba)
-        val gray = Mat(); Imgproc.cvtColor(rgba, gray, Imgproc.COLOR_RGBA2GRAY)
-        val out = Mat()
-        if (f == PageFilter.ENHANCED) {
-            Imgproc.createCLAHE(2.0, Size(8.0, 8.0)).apply(gray, out)
-        } else {
-            Imgproc.adaptiveThreshold(gray, out, 255.0, Imgproc.ADAPTIVE_THRESH_GAUSSIAN_C, Imgproc.THRESH_BINARY, 31, 15.0)
+    fun enhance(src: Bitmap, filter: PageFilter): Bitmap {
+        if (filter == PageFilter.ORIGINAL || !ensureInit()) return src
+
+        val rgba = Mat()
+        val gray = Mat()
+        val output = Mat()
+        val result = Mat()
+        var clahe: org.opencv.imgproc.CLAHE? = null
+
+        try {
+            Utils.bitmapToMat(src, rgba)
+            Imgproc.cvtColor(rgba, gray, Imgproc.COLOR_RGBA2GRAY)
+
+            if (filter == PageFilter.ENHANCED) {
+                clahe = Imgproc.createCLAHE(2.0, Size(8.0, 8.0))
+                clahe.apply(gray, output)
+            } else {
+                Imgproc.adaptiveThreshold(
+                    gray,
+                    output,
+                    255.0,
+                    Imgproc.ADAPTIVE_THRESH_GAUSSIAN_C,
+                    Imgproc.THRESH_BINARY,
+                    31,
+                    15.0
+                )
+            }
+
+            Imgproc.cvtColor(output, result, Imgproc.COLOR_GRAY2RGBA)
+
+            val bitmap = Bitmap.createBitmap(
+                src.width,
+                src.height,
+                Bitmap.Config.ARGB_8888
+            )
+
+            Utils.matToBitmap(result, bitmap)
+            return bitmap
+        } finally {
+            clahe?.clear()
+            rgba.release()
+            gray.release()
+            output.release()
+            result.release()
         }
-        val res = Mat(); Imgproc.cvtColor(out, res, Imgproc.COLOR_GRAY2RGBA)
-        val bmp = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
-        Utils.matToBitmap(res, bmp)
-        rgba.release(); gray.release(); out.release(); res.release()
-        return bmp
     }
 }
