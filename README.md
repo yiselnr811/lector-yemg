@@ -1,6 +1,8 @@
 # LECTOR YEMG — Fases 1 y 2 (base, firma, CI, licencias)
 
-Estado: **código escrito, aún NO compilado ni probado** (ver "Verificación"). Fases 3-6 (escáner, OCR, audio, PDF, biblioteca) pendientes.
+Estado: fases 1-2 compiladas por CI y activadas en un teléfono real. **Fase 3 (escáner + OCR) escrita, sin compilar ni probar.** Pendientes: audio, PDF/TXT/DOCX, biblioteca.
+
+Fase 3: CameraX + OpenCV (bordes, perspectiva, mejora) + Tesseract (spa/eng). Los modelos OCR los descarga el CI (`scripts/fetch-tessdata.sh`) y quedan dentro de la APK; sin ellos el workflow falla.
 
 ## Puesta en marcha (Termux)
 1. `bash scripts/termux-setup.sh` y `gh auth login`

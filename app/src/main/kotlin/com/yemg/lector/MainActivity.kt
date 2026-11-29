@@ -2,100 +2,99 @@ package com.yemg.lector
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.yemg.lector.license.Reason
+import com.yemg.lector.ocr.OcrScreen
+import com.yemg.lector.scan.CameraScreen
+import com.yemg.lector.scan.CropScreen
+import com.yemg.lector.scan.PagesScreen
+import com.yemg.lector.ui.*
 
 class MainActivity : ComponentActivity() {
     private lateinit var manager: LicenseManager
+    private val vm: ScanViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         manager = LicenseManager(applicationContext)
         manager.refresh()
+        vm.gate = { manager.requireLicensed() }
         setContent {
-            MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
-                Surface(Modifier.fillMaxSize()) { LicenseScreen(manager) }
+            LectorTheme {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    val state by manager.state.collectAsState()
+                    val s = state
+                    if (s is LicenseState.Active) AppNav(s, vm) else LicenseScreen(manager)
+                }
             }
         }
     }
 }
 
-private fun reasonText(r: Reason) = when (r) {
-    Reason.MALFORMED -> "El archivo no es una licencia válida."
-    Reason.UNSUPPORTED_VERSION -> "Versión de licencia no soportada."
-    Reason.BAD_SIGNATURE -> "Firma inválida: el archivo fue modificado o no lo emitió el administrador."
-    Reason.WRONG_APP -> "La licencia es de otra aplicación."
-    Reason.WRONG_APP_CERT -> "La APK no está firmada con el certificado esperado."
-    Reason.WRONG_DEVICE -> "Esta licencia pertenece a otro teléfono."
+enum class Screen { HOME, CAMERA, CROP, PAGES, OCR }
+
+@Composable
+fun AppNav(license: LicenseState.Active, vm: ScanViewModel) {
+    var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
+    BackHandler(enabled = screen != Screen.HOME) {
+        screen = when (screen) {
+            Screen.CROP -> { vm.discardCurrent(); Screen.CAMERA }
+            Screen.OCR -> Screen.PAGES
+            else -> Screen.HOME
+        }
+    }
+    when (screen) {
+        Screen.HOME -> HomeScreen(license, vm.pages.size,
+            onScan = { screen = Screen.CAMERA }, onPages = { screen = Screen.PAGES })
+        Screen.CAMERA -> CameraScreen(vm, pages = vm.pages.size,
+            onCaptured = { screen = Screen.CROP }, onFinish = { screen = Screen.PAGES },
+            onBack = { screen = Screen.HOME })
+        Screen.CROP -> CropScreen(vm, onSaved = { screen = Screen.CAMERA },
+            onCancel = { vm.discardCurrent(); screen = Screen.CAMERA })
+        Screen.PAGES -> PagesScreen(vm, onAdd = { screen = Screen.CAMERA },
+            onOcr = { screen = Screen.OCR }, onBack = { screen = Screen.HOME })
+        Screen.OCR -> OcrScreen(vm, onBack = { screen = Screen.PAGES })
+    }
 }
 
 @Composable
-fun LicenseScreen(manager: LicenseManager) {
-    val state by manager.state.collectAsState()
-    val context = LocalContext.current
-    val code = remember { manager.deviceCode() }
-    var message by remember { mutableStateOf<String?>(null) }
-    var pending by remember { mutableStateOf<String?>(null) }
-
-    val export = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/octet-stream")
-    ) { uri ->
-        val text = pending
-        if (uri != null && text != null) {
-            message = runCatching {
-                context.contentResolver.openOutputStream(uri)!!.use { it.write(text.toByteArray()) }
-                "Solicitud exportada. Envíala al administrador."
-            }.getOrElse { "No se pudo guardar la solicitud." }
+fun GradientCard(title: String, subtitle: String, brush: Brush, onClick: () -> Unit) {
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(brush)
+        .clickable(onClick = onClick).padding(22.dp)) {
+        Column {
+            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Color.White)
+            Text(subtitle, color = Color.White.copy(alpha = 0.88f))
         }
     }
-    val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            message = runCatching {
-                val bytes = context.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
-                if (bytes.size > 65_536) error("grande")
-                when (val s = manager.importLicense(String(bytes))) {
-                    is LicenseState.Active -> "Licencia activada."
-                    is LicenseState.Rejected -> reasonText(s.reason)
-                    else -> "No se pudo validar la licencia."
-                }
-            }.getOrElse { "Archivo no válido." }
-        }
-    }
+}
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp).statusBarsPadding(),
-        verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text("LECTOR YEMG", style = MaterialTheme.typography.headlineMedium)
-        when (val s = state) {
-            is LicenseState.Active -> {
-                Text("Licencia activa", style = MaterialTheme.typography.titleMedium)
-                Text("Titular: ${s.holder}\nID: ${s.licenseId}\nDispositivo: ${s.deviceCode}")
-                Text("Las funciones de escáner, OCR, audio, PDF y biblioteca se añaden en las siguientes fases.")
-            }
-            is LicenseState.MasterKeyMissing ->
-                Text("Esta compilación no incluye la clave pública maestra (app/src/main/assets/master_public.b64).")
-            else -> {
-                Text("Activación requerida", style = MaterialTheme.typography.titleMedium)
-                Text("Código de dispositivo:")
-                SelectionContainer { Text(code, style = MaterialTheme.typography.headlineSmall) }
-                if (s is LicenseState.Rejected) Text("Licencia guardada rechazada: ${reasonText(s.reason)}")
-                Button(onClick = { pending = manager.createRequestJson(); export.launch("lector-yemg-$code.yemgreq") },
-                    modifier = Modifier.fillMaxWidth()) { Text("Exportar solicitud de activación") }
-                OutlinedButton(onClick = { import.launch(arrayOf("*/*")) },
-                    modifier = Modifier.fillMaxWidth()) { Text("Importar licencia") }
-            }
+@Composable
+fun HomeScreen(license: LicenseState.Active, pageCount: Int, onScan: () -> Unit, onPages: () -> Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
+        Hero("Escanea · Reconoce · Todo sin Internet")
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            AssistChip(onClick = {}, label = { Text("Licencia activa · ${license.deviceCode}") })
+            GradientCard("Escanear documento", "Cámara, bordes automáticos, perspectiva y mejora", ScanGradient, onScan)
+            if (pageCount > 0)
+                GradientCard("Mis páginas ($pageCount)", "Revisar, borrar o reconocer texto (OCR)", CoolGradient, onPages)
         }
-        message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
     }
 }

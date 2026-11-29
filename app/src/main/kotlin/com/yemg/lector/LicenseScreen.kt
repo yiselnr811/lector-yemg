@@ -1,0 +1,96 @@
+package com.yemg.lector
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.yemg.lector.license.Reason
+import com.yemg.lector.ui.BrandGradient
+
+fun reasonText(r: Reason) = when (r) {
+    Reason.MALFORMED -> "El archivo no es una licencia válida."
+    Reason.UNSUPPORTED_VERSION -> "Versión de licencia no soportada."
+    Reason.BAD_SIGNATURE -> "Firma inválida: el archivo fue modificado o no lo emitió el administrador."
+    Reason.WRONG_APP -> "La licencia es de otra aplicación."
+    Reason.WRONG_APP_CERT -> "La APK no está firmada con el certificado esperado."
+    Reason.WRONG_DEVICE -> "Esta licencia pertenece a otro teléfono."
+}
+
+@Composable
+fun Hero(subtitle: String) {
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp))
+        .background(BrandGradient)) {
+        Column(Modifier.statusBarsPadding().padding(24.dp)) {
+            Text("LECTOR YEMG", style = MaterialTheme.typography.headlineLarge,
+                fontWeight = FontWeight.Black, color = Color.White)
+            Text(subtitle, color = Color.White.copy(alpha = 0.9f))
+        }
+    }
+}
+
+@Composable
+fun LicenseScreen(manager: LicenseManager) {
+    val state by manager.state.collectAsState()
+    val context = LocalContext.current
+    val code = remember { manager.deviceCode() }
+    var message by remember { mutableStateOf<String?>(null) }
+    var pending by remember { mutableStateOf<String?>(null) }
+
+    val export = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        val text = pending
+        if (uri != null && text != null) {
+            message = runCatching {
+                context.contentResolver.openOutputStream(uri)!!.use { it.write(text.toByteArray()) }
+                "Solicitud exportada. Envíala al administrador."
+            }.getOrElse { "No se pudo guardar la solicitud." }
+        }
+    }
+    val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            message = runCatching {
+                val bytes = context.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+                if (bytes.size > 65_536) error("grande")
+                when (val s = manager.importLicense(String(bytes))) {
+                    is LicenseState.Active -> "Licencia activada."
+                    is LicenseState.Rejected -> reasonText(s.reason)
+                    else -> "No se pudo validar la licencia."
+                }
+            }.getOrElse { "Archivo no válido." }
+        }
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
+        Hero("Activación requerida")
+        Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            when (val s = state) {
+                is LicenseState.Active -> Text("Licencia activada.")
+                is LicenseState.MasterKeyMissing ->
+                    Text("Esta compilación no incluye la clave pública maestra (assets/master_public.b64).")
+                else -> {
+                    Text("Código de dispositivo:")
+                    SelectionContainer { Text(code, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold) }
+                    if (s is LicenseState.Rejected) Text("Licencia guardada rechazada: ${reasonText(s.reason)}")
+                    Button(onClick = { pending = manager.createRequestJson(); export.launch("lector-yemg-$code.yemgreq") },
+                        modifier = Modifier.fillMaxWidth()) { Text("Exportar solicitud de activación") }
+                    OutlinedButton(onClick = { import.launch(arrayOf("*/*")) },
+                        modifier = Modifier.fillMaxWidth()) { Text("Importar licencia") }
+                }
+            }
+            message?.let { Text(it, color = MaterialTheme.colorScheme.secondary) }
+        }
+    }
+}

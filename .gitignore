@@ -11,3 +11,4 @@ build/
 dist/
 *.yemglic
 *.yemgreq
+app/src/main/assets/tessdata/*.traineddata

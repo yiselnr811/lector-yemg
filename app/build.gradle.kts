@@ -37,7 +37,10 @@ android {
         targetSdk = 35
         versionCode = (cfg("VERSION_CODE") ?: "1").toInt()  // debe crecer en cada actualización
         versionName = cfg("VERSION_NAME") ?: "1.0.0"
+        // Reduce el tamaño (OpenCV + Tesseract nativos). Sin x86: no corre en emuladores x86.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
+    androidResources { noCompress += "traineddata" }
 
     signingConfigs {
         if (signingReady) {
@@ -73,4 +76,10 @@ dependencies {
     implementation(platform("androidx.compose:compose-bom:2024.10.01"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
+    implementation("androidx.camera:camera-core:1.4.1")
+    implementation("androidx.camera:camera-camera2:1.4.1")
+    implementation("androidx.camera:camera-lifecycle:1.4.1")
+    implementation("androidx.camera:camera-view:1.4.1")
+    implementation("org.opencv:opencv:4.10.0")
+    implementation("cz.adaptech.tesseract4android:tesseract4android:4.7.0")
 }
