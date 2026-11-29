@@ -98,7 +98,7 @@ fun CropScreen(vm: ScanViewModel, onSaved: () -> Unit, onCancel: () -> Unit) {
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PageFilter.entries.forEach { f ->
-                    FilterChip(selected = vm.filter == f, onClick = { vm.updateFilter(f) }, label = { Text(f.label) })
+                    FilterChip(selected = vm.filter == f, onClick = { vm.setFilter(f) }, label = { Text(f.label) })
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {

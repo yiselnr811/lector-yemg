@@ -42,7 +42,8 @@ fun CameraScreen(vm: ScanViewModel, pages: Int, onCaptured: () -> Unit, onFinish
     }
 
     val exec = remember { Executors.newSingleThreadExecutor() }
-    DisposableEffect(Unit) { onDispose { exec.shutdown() } }
+    val providerRef = remember { arrayOfNulls<ProcessCameraProvider>(1) }
+    DisposableEffect(Unit) { onDispose { providerRef[0]?.unbindAll(); exec.shutdown() } }
     val imageCapture = remember { ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build() }
     var busy by remember { mutableStateOf(false) }
     val main = ContextCompat.getMainExecutor(context)
@@ -54,6 +55,7 @@ fun CameraScreen(vm: ScanViewModel, pages: Int, onCaptured: () -> Unit, onFinish
                 val future = ProcessCameraProvider.getInstance(ctx)
                 future.addListener({
                     val provider = future.get()
+                    providerRef[0] = provider
                     val preview = Preview.Builder().build().also { it.setSurfaceProvider(surfaceProvider) }
                     provider.unbindAll()
                     provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageCapture)

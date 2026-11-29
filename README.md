@@ -14,14 +14,18 @@ Fase 3: CameraX + OpenCV (bordes, perspectiva, mejora) + Tesseract (spa/eng). Lo
 5. Copia `~/yemg-master/master.pub` a `app/src/main/assets/master_public.b64`, commit y `bash scripts/release.sh`
 6. Descarga la APK de `./dist` e instálala.
 
-## Flujo de activación
-Teléfono: "Exportar solicitud" -> `.yemgreq` -> te lo envía.
-Tú (offline): `yemg-license issue --request X.yemgreq --master ~/yemg-master/master.key --holder "Nombre" --expected-cert <SHA256>`
--> `.yemglic` -> teléfono: "Importar licencia".
+## Flujo de activación (simple)
+Teléfono: muestra su **ID** (`XXXXX-XXXXX-XXXXX-XXXXX`) con botones Copiar / Compartir -> el usuario te lo envía.
+Tú (offline, Termux):
+`export YEMG_CERT_SHA256=<SHA-256 de tu JKS>` (una vez; ponlo en ~/.bashrc)
+`yemg-license key --id <ID> --master ~/yemg-master/master.key --holder "Nombre" --out ~/storage/downloads`
+-> crea `<ID>.png` (QR) y `<ID>.txt` (clave). Se lo envías por WhatsApp/correo.
+Teléfono: "Escanear código QR", "Elegir imagen del QR" o pegar la clave -> "Activar".
+La clave solo vale para ese ID y esa APK firmada con tu certificado. Los QR/claves antiguos (archivo .yemglic) siguen funcionando.
 
 ## Cambio de teléfono / reinstalación
-Desinstalar borra la clave del Keystore, por lo que la licencia vieja deja de servir. El teléfono nuevo (o la reinstalación) genera otra solicitud;
-`yemg-license revoke --license-id <id>` y luego `issue` de nuevo (o `issue --force`).
+Desinstalar borra la clave del Keystore, por lo que la licencia vieja deja de servir. El teléfono nuevo (o la reinstalación) muestra un ID distinto;
+haz `yemg-license revoke --license-id <id>` de la anterior y emite otra con `key` (o `key --force`).
 Limitación: la app es offline, así que revocar no apaga un teléfono que aún conserve su clave.
 
 ## Qué impide copiar

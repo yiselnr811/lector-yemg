@@ -57,7 +57,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun rotate(delta: Int) { rotation = (rotation + delta + 360) % 360; refresh() }
-    fun updateFilter(f: PageFilter) { filter = f; refresh() }
+    fun setFilter(f: PageFilter) { filter = f; refresh() }
 
     private fun refresh() {
         val b = base ?: return

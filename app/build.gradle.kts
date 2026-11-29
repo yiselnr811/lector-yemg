@@ -80,6 +80,7 @@ dependencies {
     implementation("androidx.camera:camera-camera2:1.4.1")
     implementation("androidx.camera:camera-lifecycle:1.4.1")
     implementation("androidx.camera:camera-view:1.4.1")
+    implementation("com.google.zxing:core:3.5.3")   // lector de QR 100% offline
     implementation("org.opencv:opencv:4.10.0")
     implementation("cz.adaptech.tesseract4android:tesseract4android:4.7.0")
 }

@@ -10,4 +10,5 @@ application {
 dependencies {
     implementation(project(":license-core"))
     implementation("com.google.crypto.tink:tink:1.15.0")
+    implementation("com.google.zxing:core:3.5.3")
 }

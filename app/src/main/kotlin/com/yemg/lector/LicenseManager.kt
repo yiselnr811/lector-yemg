@@ -18,18 +18,25 @@ sealed interface LicenseState {
 
 class LicenseManager(private val context: Context) {
     private val keys = DeviceKeyManager()
-    private val licenseFile = File(context.filesDir, "license.yemglic")
+    private val keyFile = File(context.filesDir, "license.yemgkey")      // clave corta / QR
+    private val legacyFile = File(context.filesDir, "license.yemglic")   // formato anterior (JSON)
     private val _state = MutableStateFlow<LicenseState>(LicenseState.MasterKeyMissing)
     val state: StateFlow<LicenseState> = _state.asStateFlow()
 
-    /** Todas las funciones protegidas deben consultar esto antes de ejecutarse. */
     val isLicensed: Boolean get() = _state.value is LicenseState.Active
-
     fun requireLicensed() { if (!isLicensed) throw SecurityException("Licencia no válida") }
 
+    /** ID que el usuario envía al administrador. */
     fun deviceCode(): String = DeviceIdentity.deviceCode(keys.publicKeyB64())
 
-    fun refresh() { _state.value = evaluate(if (licenseFile.exists()) licenseFile.readText() else null) }
+    fun refresh() {
+        val text = when {
+            keyFile.exists() -> keyFile.readText()
+            legacyFile.exists() -> legacyFile.readText()
+            else -> null
+        }
+        _state.value = evaluate(text)
+    }
 
     private fun masterKey(): ByteArray? = try {
         val t = context.assets.open("master_public.b64").bufferedReader().use { it.readText() }.trim()
@@ -41,36 +48,31 @@ class LicenseManager(private val context: Context) {
         val code = DeviceIdentity.deviceCode(pub)
         val master = masterKey() ?: return LicenseState.MasterKeyMissing
         if (text == null) return LicenseState.Unactivated(code)
-        return when (val r = LicenseVerifier.verify(text, master, pub, AppIdentity.certSha256(context))) {
-            is LicenseCheck.Invalid -> LicenseState.Rejected(r.reason, code)
+        val cert = AppIdentity.certSha256(context)
+        val check = if (text.trimStart().startsWith("{")) LicenseVerifier.verify(text, master, pub, cert)
+                    else ShortLicense.verify(text, master, code, cert)
+        return when (check) {
+            is LicenseCheck.Invalid -> LicenseState.Rejected(check.reason, code)
             is LicenseCheck.Valid ->
-                if (provesPossession(r.payload)) LicenseState.Active(r.payload.licenseId, r.payload.holder, code)
-                else LicenseState.Rejected(Reason.WRONG_DEVICE, code)
+                if (text.trimStart().startsWith("{") && !provesPossession(check.payload))
+                    LicenseState.Rejected(Reason.WRONG_DEVICE, code)
+                else LicenseState.Active(check.payload.licenseId, check.payload.holder, code)
         }
     }
 
-    /** Desafío: el Keystore de ESTE teléfono debe firmar un nonce que verifique con la clave de la licencia. */
     private fun provesPossession(p: LicensePayload): Boolean = try {
         val nonce = ByteArray(32).also { SecureRandom().nextBytes(it) }
-        val sig = Base64.getEncoder().encodeToString(keys.sign(nonce))
-        EcdsaProof.verify(p.devicePublicKey, nonce, sig)
+        EcdsaProof.verify(p.devicePublicKey, nonce, Base64.getEncoder().encodeToString(keys.sign(nonce)))
     } catch (e: Exception) { false }
 
-    fun createRequestJson(): String {
-        val unsigned = ActivationRequest(
-            appId = LicenseConstants.APP_ID,
-            devicePublicKey = keys.publicKeyB64(),
-            appCertSha256 = AppIdentity.certSha256(context),
-            createdAt = System.currentTimeMillis()
-        )
-        val proof = Base64.getEncoder().encodeToString(keys.sign(unsigned.signingBytes()))
-        return unsigned.copy(proof = proof).toJson()
-    }
-
-    /** Solo se guarda si es válida para este teléfono. Devuelve el resultado de la evaluación. */
-    fun importLicense(text: String): LicenseState {
-        val s = evaluate(text)
-        if (s is LicenseState.Active) { licenseFile.writeText(text); _state.value = s }
+    /** Valida la clave (tecleada, pegada o leída de un QR). Solo se guarda si es válida para ESTE teléfono. */
+    fun activate(text: String): LicenseState {
+        val t = text.trim()
+        val s = evaluate(t)
+        if (s is LicenseState.Active) {
+            (if (t.startsWith("{")) legacyFile else keyFile).writeText(t)
+            _state.value = s
+        }
         return s
     }
 }
