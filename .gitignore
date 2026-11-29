@@ -1,0 +1,13 @@
+*.jks
+*.keystore
+*.p12
+master.key
+registry.json
+signing.env
+local.properties
+build/
+.gradle/
+.idea/
+dist/
+*.yemglic
+*.yemgreq
