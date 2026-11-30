@@ -230,12 +230,13 @@ object DocumentProcessor {
             Point(0.0, outputHeight - 1.0)
         )
 
-        val transform = Mat()
+        var transform = Mat()
         val input = Mat()
         val output = Mat()
 
         try {
-            Imgproc.getPerspectiveTransform(from, to, transform)
+            transform.release()
+            transform = Imgproc.getPerspectiveTransform(from, to)
             Utils.bitmapToMat(src, input)
 
             Imgproc.warpPerspective(
