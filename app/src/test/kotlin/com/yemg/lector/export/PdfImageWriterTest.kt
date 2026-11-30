@@ -10,7 +10,7 @@ class PdfImageWriterTest {
     private val measure: (String, Float) -> Float = { t, fs -> t.length * fs * 0.5f }
 
     private fun build(words: List<OcrWord>): String {
-        val jpg = File.createTempFile("pg", ".jpg").apply { writeBytes("JPEGDATA".toByteArray()); deleteOnExit() }
+        val jpg = File.createTempFile("page", ".jpg").apply { writeBytes("JPEGDATA".toByteArray()); deleteOnExit() }
         val out = ByteArrayOutputStream()
         PdfImageWriter.write(out, listOf(PdfPageSpec(jpg, 1000, 1400, words), PdfPageSpec(jpg, 800, 800)), "Título ñ (1)", measure)
         return String(out.toByteArray(), Charsets.ISO_8859_1)
