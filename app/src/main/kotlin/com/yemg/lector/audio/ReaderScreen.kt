@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.yemg.lector.library.LibraryReaderActions
 import com.yemg.lector.ui.ScanGradient
 
 private fun openVoiceSettings(ctx: Context) {
@@ -51,8 +52,8 @@ fun ReaderScreen(onBack: () -> Unit) {
     var rateUi by remember(s.rate) { mutableFloatStateOf(s.rate) }
     var voiceMenu by remember { mutableStateOf(false) }
 
-    LaunchedEffect(s.chunkIndex, s.speaking) {
-        if (s.speaking && chunks.isNotEmpty()) listState.animateScrollToItem(s.chunkIndex.coerceIn(0, chunks.size - 1))
+    LaunchedEffect(s.chunkIndex, s.docId) {
+        if (chunks.isNotEmpty()) listState.animateScrollToItem(s.chunkIndex.coerceIn(0, chunks.size - 1))
     }
 
     val notif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ReaderEngine.play() }
@@ -115,6 +116,7 @@ fun ReaderScreen(onBack: () -> Unit) {
                 TextButton(onClick = { ReaderEngine.stop() }) { Text("⏹", style = MaterialTheme.typography.headlineSmall) }
             }
 
+            LibraryReaderActions(s.position)
             Text("Velocidad: ${"%.2f".format(rateUi)}×")
             Slider(value = rateUi, onValueChange = { rateUi = it }, valueRange = 0.5f..2.0f, steps = 5,
                 onValueChangeFinished = { ReaderEngine.setRate(rateUi) })

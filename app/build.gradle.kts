@@ -4,6 +4,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("com.google.devtools.ksp")
 }
 
 // Variables de firma: entorno (GitHub Actions / Termux) o gradle.properties locales. Nunca en el repo.
@@ -71,6 +72,9 @@ android {
 dependencies {
     implementation(project(":license-core"))
     testImplementation("junit:junit:4.13.2")
+    implementation("androidx.room:room-runtime:2.6.1")
+    implementation("androidx.room:room-ktx:2.6.1")
+    ksp("androidx.room:room-compiler:2.6.1")
     implementation("com.google.crypto.tink:tink-android:1.15.0")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-compose:1.9.3")
