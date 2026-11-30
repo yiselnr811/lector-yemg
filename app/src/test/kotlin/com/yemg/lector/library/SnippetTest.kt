@@ -16,7 +16,7 @@ class SnippetTest {
         assertTrue(s.length <= 21)
     }
 
-    @Test fun offsetPastEndIsClamped() = assertEquals("o", Snippet.at("Hola", 999))
+    @Test fun offsetPastEndIsClamped() = assertEquals("a", Snippet.at("Hola", 999))
 
     @Test fun startsAtGivenOffset() = assertEquals("mundo", Snippet.at("Hola mundo", 5))
 }
