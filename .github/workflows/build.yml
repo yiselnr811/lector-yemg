@@ -17,7 +17,7 @@ jobs:
         run: bash scripts/fetch-tessdata.sh
 
       - name: Pruebas unitarias (licencias)
-        run: gradle :license-core:test --no-daemon
+        run: gradle :license-core:test :app:testDebugUnitTest --no-daemon
 
       - name: APK release firmada con TU certificado
         env:

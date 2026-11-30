@@ -31,7 +31,8 @@ fun Thumb(f: File, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun PagesScreen(vm: ScanViewModel, onAdd: () -> Unit, onOcr: () -> Unit, onBack: () -> Unit) {
+fun PagesScreen(vm: ScanViewModel, onAdd: () -> Unit, onOcr: () -> Unit, onBack: () -> Unit,
+                onExport: () -> Unit = {}) {
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -53,5 +54,6 @@ fun PagesScreen(vm: ScanViewModel, onAdd: () -> Unit, onOcr: () -> Unit, onBack:
             OutlinedButton(onClick = onAdd, modifier = Modifier.weight(1f)) { Text("＋ Página") }
             Button(enabled = vm.pages.isNotEmpty(), onClick = onOcr, modifier = Modifier.weight(1f)) { Text("Reconocer texto") }
         }
+        OutlinedButton(enabled = vm.pages.isNotEmpty(), onClick = onExport, modifier = Modifier.fillMaxWidth()) { Text("Exportar PDF / TXT / DOCX") }
     }
 }

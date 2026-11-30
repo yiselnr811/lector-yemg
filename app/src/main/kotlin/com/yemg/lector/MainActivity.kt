@@ -21,6 +21,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.yemg.lector.audio.ReaderEngine
+import com.yemg.lector.audio.ReaderScreen
+import com.yemg.lector.export.ExportScreen
 import com.yemg.lector.ocr.OcrScreen
 import com.yemg.lector.scan.CameraScreen
 import com.yemg.lector.scan.CropScreen
@@ -37,6 +40,8 @@ class MainActivity : ComponentActivity() {
         manager = LicenseManager(applicationContext)
         manager.refresh()
         vm.gate = { manager.requireLicensed() }
+        ReaderEngine.init(applicationContext)
+        ReaderEngine.gate = { manager.requireLicensed() }
         setContent {
             LectorTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -49,7 +54,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-enum class Screen { HOME, CAMERA, CROP, PAGES, OCR }
+enum class Screen { HOME, CAMERA, CROP, PAGES, OCR, READER, EXPORT }
 
 @Composable
 fun AppNav(license: LicenseState.Active, vm: ScanViewModel) {
@@ -57,21 +62,27 @@ fun AppNav(license: LicenseState.Active, vm: ScanViewModel) {
     BackHandler(enabled = screen != Screen.HOME) {
         screen = when (screen) {
             Screen.CROP -> { vm.discardCurrent(); Screen.CAMERA }
-            Screen.OCR -> Screen.PAGES
+            Screen.OCR, Screen.EXPORT -> Screen.PAGES
             else -> Screen.HOME
         }
     }
     when (screen) {
         Screen.HOME -> HomeScreen(license, vm.pages.size,
-            onScan = { screen = Screen.CAMERA }, onPages = { screen = Screen.PAGES })
+            onScan = { screen = Screen.CAMERA }, onPages = { screen = Screen.PAGES },
+            onReader = { screen = Screen.READER })
         Screen.CAMERA -> CameraScreen(vm, pages = vm.pages.size,
             onCaptured = { screen = Screen.CROP }, onFinish = { screen = Screen.PAGES },
             onBack = { screen = Screen.HOME })
         Screen.CROP -> CropScreen(vm, onSaved = { screen = Screen.CAMERA },
             onCancel = { vm.discardCurrent(); screen = Screen.CAMERA })
         Screen.PAGES -> PagesScreen(vm, onAdd = { screen = Screen.CAMERA },
-            onOcr = { screen = Screen.OCR }, onBack = { screen = Screen.HOME })
-        Screen.OCR -> OcrScreen(vm, onBack = { screen = Screen.PAGES })
+            onOcr = { screen = Screen.OCR }, onBack = { screen = Screen.HOME },
+            onExport = { screen = Screen.EXPORT })
+        Screen.OCR -> OcrScreen(vm, onBack = { screen = Screen.PAGES },
+            onListen = { ReaderEngine.load("Texto OCR", vm.ocrText); screen = Screen.READER },
+            onExport = { screen = Screen.EXPORT })
+        Screen.EXPORT -> ExportScreen(vm, onBack = { screen = Screen.PAGES })
+        Screen.READER -> ReaderScreen(onBack = { screen = Screen.HOME })
     }
 }
 
@@ -87,12 +98,14 @@ fun GradientCard(title: String, subtitle: String, brush: Brush, onClick: () -> U
 }
 
 @Composable
-fun HomeScreen(license: LicenseState.Active, pageCount: Int, onScan: () -> Unit, onPages: () -> Unit) {
+fun HomeScreen(license: LicenseState.Active, pageCount: Int, onScan: () -> Unit, onPages: () -> Unit,
+               onReader: () -> Unit = {}) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
         Hero("Escanea · Reconoce · Todo sin Internet")
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             AssistChip(onClick = {}, label = { Text("Licencia activa · ${license.deviceCode}") })
             GradientCard("Escanear documento", "Cámara, bordes automáticos, perspectiva y mejora", ScanGradient, onScan)
+            GradientCard("Lector en voz alta", "Escucha tus textos sin Internet", androidx.compose.ui.graphics.Brush.linearGradient(listOf(Pink, Orange)), onReader)
             if (pageCount > 0)
                 GradientCard("Mis páginas ($pageCount)", "Revisar, borrar o reconocer texto (OCR)", CoolGradient, onPages)
         }

@@ -39,7 +39,7 @@ private fun countMatches(s: String, q: String): Int {
 }
 
 @Composable
-fun OcrScreen(vm: ScanViewModel, onBack: () -> Unit) {
+fun OcrScreen(vm: ScanViewModel, onBack: () -> Unit, onListen: () -> Unit = {}, onExport: () -> Unit = {}) {
     var lang by rememberSaveable { mutableStateOf("spa+eng") }
     var query by rememberSaveable { mutableStateOf("") }
     val clip = LocalClipboardManager.current
@@ -73,6 +73,8 @@ fun OcrScreen(vm: ScanViewModel, onBack: () -> Unit) {
             OutlinedButton(onClick = { clip.setText(AnnotatedString(vm.ocrText)) }, modifier = Modifier.fillMaxWidth()) {
                 Text("Copiar todo")
             }
+            Button(onClick = onListen, modifier = Modifier.fillMaxWidth()) { Text("🔊 Escuchar") }
+            OutlinedButton(onClick = onExport, modifier = Modifier.fillMaxWidth()) { Text("Exportar…") }
         } else Spacer(Modifier.weight(1f))
     }
 }
