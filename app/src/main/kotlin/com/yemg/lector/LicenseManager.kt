@@ -29,6 +29,32 @@ class LicenseManager(private val context: Context) {
     /** ID que el usuario envía al administrador. */
     fun deviceCode(): String = DeviceIdentity.deviceCode(keys.publicKeyB64())
 
+    /**
+     * Genera una solicitud completa firmada por la clave privada del dispositivo.
+     * La clave privada nunca sale de Android Keystore.
+     */
+    fun createActivationRequest(): ActivationRequest {
+        val publicKey = keys.publicKeyB64()
+        val certificate = AppIdentity.certSha256(context)
+
+        check(certificate.isNotBlank()) {
+            "No se pudo obtener el certificado SHA-256 de la APK."
+        }
+
+        val unsigned = ActivationRequest(
+            appId = LicenseConstants.APP_ID,
+            devicePublicKey = publicKey,
+            appCertSha256 = certificate,
+            createdAt = System.currentTimeMillis()
+        )
+
+        return unsigned.copy(
+            proof = Base64.getEncoder().encodeToString(
+                keys.sign(unsigned.signingBytes())
+            )
+        )
+    }
+
     fun refresh() {
         val text = when {
             keyFile.exists() -> keyFile.readText()
